@@ -1,0 +1,10 @@
+.local/
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/binaries/*.exe
+*.tsbuildinfo
+test-results/
+release/
+src-tauri/src/graphify-out/

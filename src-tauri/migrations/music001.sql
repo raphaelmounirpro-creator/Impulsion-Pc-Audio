@@ -1,0 +1,10 @@
+PRAGMA journal_mode=WAL;
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS track(id TEXT PRIMARY KEY, sha TEXT UNIQUE NOT NULL, fingerprint TEXT NOT NULL, tags TEXT NOT NULL, added INTEGER DEFAULT(unixepoch()*1000));
+CREATE TABLE IF NOT EXISTS location(path TEXT PRIMARY KEY COLLATE NOCASE, track TEXT REFERENCES track(id), stamp TEXT, available INTEGER);
+CREATE INDEX IF NOT EXISTS visible ON location(track,available);
+CREATE TABLE IF NOT EXISTS preference(key TEXT PRIMARY KEY,value TEXT NOT NULL CHECK(json_valid(value)));
+CREATE TABLE IF NOT EXISTS journal(id TEXT PRIMARY KEY,path TEXT,backup TEXT,old TEXT,new TEXT);
+CREATE TABLE IF NOT EXISTS diagnostic(at INTEGER,component TEXT,kind TEXT);
+PRAGMA user_version=1;
+COMMIT;

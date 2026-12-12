@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+# Conserver les octets des licences et notices vérifiées par empreinte.
+src-tauri/binaries/licenses/** -text
+src-tauri/notices/** -text
