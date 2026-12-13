@@ -93,6 +93,7 @@ import {
   Dialog,
 } from "./Panels";
 import { Importer } from "./Import";
+import { ComponentSetup } from "./ComponentSetup";
 import { desktop } from "./services/native";
 import "@fontsource/inter/latin-400.css";
 import "@fontsource/inter/latin-600.css";
@@ -1280,6 +1281,7 @@ function App() {
             <Settings2 />
           </Icon>
         </div>
+        {desktop && <ComponentSetup />}
         {pc.scanning && (
           <div className="tools" role="status">
             {pc.progress}

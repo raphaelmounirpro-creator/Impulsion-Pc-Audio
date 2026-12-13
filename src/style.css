@@ -285,6 +285,16 @@ form {
   align-items: center;
   gap: 9px;
 }
+.component-setup {
+  padding: 18px 22px;
+  margin-bottom: 20px;
+  border: 1px solid #b69bff;
+  border-radius: 16px;
+  background: #241e3b;
+}
+.component-setup h2 {
+  margin: 0;
+}
 .top {
   min-height: 80px;
   margin-bottom: 8px;

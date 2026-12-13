@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "resources": [
+      "notices/**/*",
+      "binaries/licenses/**/*",
+      "binaries/*.json",
+      "../LICENSE",
+      "../docs/LICENSE-Android"
+    ]
+  }
+}

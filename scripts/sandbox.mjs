@@ -12,8 +12,11 @@ const id = randomUUID(),
   output = join(dir, "out");
 mkdirSync(input, { recursive: true });
 mkdirSync(output);
+const publicBuild = process.argv.includes("--public");
 copyFileSync(
-  "release/Impulsion-Music-0.1.0-x64-setup.exe",
+  publicBuild
+    ? "release/public/Impulsion-Music-0.1.0-x64-setup.exe"
+    : "release/Impulsion-Music-0.1.0-x64-setup.exe",
   join(input, "setup.exe"),
 );
 const wsb = (action, ...args) => {
@@ -41,10 +44,17 @@ function test() {
   );
   assert.match(log("open"), /Impulsion Music/);
   assert.match(log("open"), /True/);
-  for (const rec of Object.values(
-    JSON.parse(readFileSync("src-tauri/binaries/tool-lock.json", "utf8")),
-  ))
-    assert(log("tools").toLowerCase().includes(rec.sha256));
+  if (publicBuild) {
+    check(
+      String.raw`@(Get-ChildItem C:\ImpulsionValidation\binaries -Recurse -Filter *.exe -ErrorAction Stop).Count | Out-File C:\ImpulsionOutput\count.txt`,
+    );
+    assert.equal(log("count").trim(), "0");
+  } else {
+    for (const rec of Object.values(
+      JSON.parse(readFileSync("src-tauri/binaries/tool-lock.json", "utf8")),
+    ))
+      assert(log("tools").toLowerCase().includes(rec.sha256));
+  }
   console.log(log("open"));
 }
 wsb(

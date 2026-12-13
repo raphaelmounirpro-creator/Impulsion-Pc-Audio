@@ -1,4 +1,14 @@
-# Rapport du 12 décembre 2026 · Impulsion Music PC 0.1.0
+# Impulsion Music PC 0.1.0
+
+## Installateur GitHub du 13 décembre 2026
+
+Le paquet public de 301 529 471 octets a pour SHA-256 `f70b4d3e592719fde6805b9090fed71db4c404d290744efa75b0df7bdeab372d`. L’extraction du NSIS avec 7-Zip confirme la présence du lecteur, de WebView2 (signature valide), des licences et des notices. Aucun des quatre exécutables à télécharger au premier lancement ne figure dans le paquet.
+
+- Les 30 tests Vitest ont réussi, y compris le consentement au téléchargement et la reprise après une erreur. Les trois parcours Playwright ont réussi sous Chrome, Edge étant absent.
+- Avec un profil temporaire et un dossier `binaries` sans exécutables, `node scripts/native-smoke.mjs .local/test-public/impulsion.exe --public` a validé le téléchargement après clic, les quatre empreintes, la lecture des sept formats, la reprise, la conversion et la restauration de la sauvegarde.
+- Pour tester l’installation, placer le fichier dans `release/public/Impulsion-Music-0.1.0-x64-setup.exe` et exécuter `node scripts/sandbox.mjs --public`. Le contrôle des applications de Windows Sandbox a bloqué le lancement de l’installateur non signé (0x800711C7). Le cycle installation, désinstallation et réinstallation de cette version reste à confirmer.
+
+## Paquet hors ligne du 12 décembre 2026
 
 ## Livrables locaux
 

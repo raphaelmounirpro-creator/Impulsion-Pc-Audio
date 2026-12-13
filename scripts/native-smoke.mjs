@@ -15,7 +15,9 @@ const exe = resolve(
   process.argv[2] || "src-tauri/target/release/impulsion.exe",
 );
 mkdirSync(root, { recursive: true });
-mkdirSync("docs/captures", { recursive: true });
+const publicBuild = process.argv.includes("--public");
+const captures = publicBuild ? join(dir, "captures") : "docs/captures";
+mkdirSync(captures, { recursive: true });
 const ff = resolve("src-tauri/binaries/ffmpeg.exe");
 for (const [i, ext] of [
   "mp3",
@@ -99,11 +101,25 @@ async function run(reopen) {
       page.getByRole("button", { name, exact: true }).first();
     const shot = async (n) => {
       await wait(360);
-      await page.screenshot({ path: "docs/captures/" + n + ".png" });
+      await page.screenshot({ path: join(captures, n + ".png") });
     };
     await page.locator("nav").waitFor();
     if (!existsSync(join(dir, "profile", "music.sqlite")))
       throw Error("Profil isolé absent");
+    if (publicBuild && !reopen) {
+      const setup = btn("Télécharger et installer les composants");
+      await setup.waitFor();
+      assert((await invoke("get_tools")).every((tool) => !tool.ready));
+      await setup.click();
+      const banner = page.locator(".component-setup");
+      await Promise.race([
+        banner.waitFor({ state: "hidden", timeout: 600000 }),
+        banner.getByRole("alert").waitFor({ timeout: 600000 }),
+      ]);
+      const tools = await invoke("get_tools");
+      console.log("Composants", tools);
+      assert(tools.length === 4 && tools.every((tool) => tool.ready));
+    }
     if (reopen) {
       const { prefs } = await invoke("collection");
       console.log("Reprise", prefs.queue?.pos, prefs.user?.lists?.[0]?.name);

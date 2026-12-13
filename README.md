@@ -1,19 +1,26 @@
 # Impulsion Music pour Windows · 0.1.0
 
-Première version locale x64, en français et sans compte. La bibliothèque et la lecture utilisent les fichiers du PC. Les accès en ligne sont facultatifs. L’état détaillé figure dans [la matrice de parité](docs/PARITE.md) et [le rapport d’essais](docs/TESTS.md).
+<p align="center">
+  <a href="https://github.com/raphaelmounirpro-creator/Impulsion-Pc-Audio/releases/download/v0.1.0/Impulsion-Music-0.1.0-x64-setup.exe">
+    <img src="docs/telecharger-windows.svg" alt="Télécharger Impulsion Music pour Windows 10 et 11, 64 bits (.exe)" width="540">
+  </a>
+</p>
+<p align="center">
+  302 Mo · Installateur non signé · <a href="https://github.com/raphaelmounirpro-creator/Impulsion-Pc-Audio/releases/download/v0.1.0/SHA256SUMS.txt">Empreinte SHA-256</a>
+</p>
+
+**Au premier lancement**, cliquez sur **Télécharger et installer les composants** avec une connexion Internet (jusqu’à 182 Mo). Vous pourrez ensuite écouter vos fichiers locaux hors ligne, en français et sans compte.
 
 ![Premier lancement de la version Windows](docs/captures/accueil.png)
 
-## Installer ou lancer
+## Installer Impulsion Music
 
-Ce dépôt contient les sources, les tests et la documentation. Pour obtenir le dossier local `release\`, suivre [Construire et vérifier](#construire-et-vérifier). Les exécutables restent exclus du dépôt pour les [raisons de redistribution détaillées ici](THIRD_PARTY_LICENSES.md).
+1. [Téléchargez l’installateur Windows x64](https://github.com/raphaelmounirpro-creator/Impulsion-Pc-Audio/releases/download/v0.1.0/Impulsion-Music-0.1.0-x64-setup.exe). Dans le dossier de téléchargement, utilisez `Get-FileHash -Algorithm SHA256 .\Impulsion-Music-0.1.0-x64-setup.exe` dans PowerShell pour comparer son empreinte à celle de la version publiée.
+2. Ouvrez le fichier `.exe`. Il installe Impulsion Music pour votre compte Windows et inclut le programme d’installation de WebView2. L’installateur et le lecteur sont **non signés**. Gardez les protections Windows actives.
+3. Lancez le lecteur et autorisez le téléchargement des [quatre composants](THIRD_PARTY_LICENSES.md) depuis GitHub et Gyan.dev. Impulsion vérifie leurs empreintes SHA-256. Une fois la préparation terminée, cliquez sur **Ajouter un dossier** et choisissez votre musique.
+4. Pour désinstaller, quittez le lecteur puis utilisez Paramètres Windows → Applications → Applications installées → Impulsion Music. Conservez les données de l’application pour retrouver votre profil. Les composants téléchargés séparément peuvent rester dans le dossier `binaries` après la désinstallation.
 
-1. Vérifier les fichiers locaux avec `release\SHA256SUMS.txt`. La commande PowerShell `Get-FileHash -Algorithm SHA256 .\release\Impulsion-Music-0.1.0-x64-setup.exe` calcule l’empreinte de l’installateur.
-2. Exécuter `release\Impulsion-Music-0.1.0-x64-setup.exe`. Le programme NSIS installe l’application pour l’utilisateur courant et embarque le programme d’installation autonome de WebView2. L’installateur et le lecteur sont **non signés**. Garder les protections Windows actives.
-3. Pour un essai sans installation sur un PC déjà équipé de WebView2, ouvrir `release\Impulsion Music\impulsion.exe`. Garder les dossiers voisins `binaries` et `notices`. L’exécutable seul ne suffit pas pour lire la musique.
-4. Pour désinstaller, quitter le lecteur puis utiliser Paramètres Windows → Applications → Applications installées → Impulsion Music. Conserver les données de l’application pour retrouver le profil. Ne jamais sélectionner la suppression de données pour une simple réinstallation.
-
-Cible Windows 10 et 11 x64. Essais effectués sous Windows 11 build 26300 et dans son bac à sable. Windows 10 et une seconde machine physique restent à vérifier.
+Cible Windows 10 (1803 ou ultérieur) et 11 x64. Windows 10 et une seconde machine physique restent à vérifier. Voir [la matrice de parité](docs/PARITE.md) et [le rapport d’essais](docs/TESTS.md).
 
 ## Utilisation
 
@@ -80,10 +87,13 @@ npm.cmd test
 npm.cmd run test:ui
 cargo test --manifest-path src-tauri/Cargo.toml --release --locked --lib
 cargo clippy --manifest-path src-tauri/Cargo.toml --release --locked --lib --tests
+# Paquet hors ligne pour les essais locaux uniquement
 npm.cmd run desktop:build
 node scripts/release.mjs
 node scripts/native-smoke.mjs "release/Impulsion Music/impulsion.exe"
 ```
+
+Pour la version GitHub, exécuter `npm.cmd run desktop:build -- --config src-tauri/tauri.public.conf.json`. Ce profil exclut les exécutables des outils. Vérifier le résultat dans `src-tauri/target/release/bundle/nsis` avant toute publication. La commande `node scripts/release.mjs` est réservée au paquet hors ligne.
 
 Le script de construction Tauri embarque le frontend. Une simple compilation Cargo sans fonctionnalité custom-protocol peut chercher le serveur Vite. Les tests Playwright d’interface utilisent Microsoft Edge. Voir [les commandes des essais séparés](docs/TESTS.md) pour le réseau, le matériel et le bac à sable. Les trois skills de maintenance se trouvent sous `.agents/skills`.
 
