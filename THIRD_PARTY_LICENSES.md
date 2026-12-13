@@ -1,10 +1,10 @@
 # Provenance et redistribution
 
-Le [profil public](src-tauri/tauri.public.conf.json) inclut le lecteur, WebView2, les licences, les notices et les manifestes. Il exclut les quatre exécutables du tableau ci-dessous. Sur demande de l’utilisateur, le lecteur les télécharge directement chez leurs distributeurs et vérifie les empreintes des archives et des exécutables. L’application et l’installateur ne sont pas signés.
+Le [profil public](src-tauri/tauri.public.conf.json) inclut le lecteur, le programme d’installation en ligne de WebView2, les licences, les notices et les manifestes. Il exclut les quatre exécutables du tableau ci-dessous. Sur demande de l’utilisateur, le lecteur les télécharge directement chez leurs distributeurs et vérifie les empreintes des archives et des exécutables. L’application et l’installateur ne sont pas signés.
 
 Le code adapté d’AudioForge 0.1.14 est fourni avec [sa licence MIT](LICENSE). Le symbole et des conventions de données proviennent d’Impulsion Music Android 1.3.3, voir [la licence des contributeurs Pulse Music](docs/LICENSE-Android). Aucun APK Android n’est embarqué.
 
-L’inventaire [inventory.json](src-tauri/notices/inventory.json) et les [notices](src-tauri/notices/THIRD_PARTY_NOTICES.txt) couvrent les dépendances compilées. Le générateur utilise les fichiers de verrouillage Cargo et npm. L’interface, les polices et les icônes sont locales. Le programme autonome WebView2 x64 est intégré par le mode [offlineInstaller de Tauri](https://v2.tauri.app/distribute/windows-installer/) selon le [parcours de distribution Microsoft](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution). Sa signature Authenticode était valide sur le poste de construction.
+L’inventaire [inventory.json](src-tauri/notices/inventory.json) et les [notices](src-tauri/notices/THIRD_PARTY_NOTICES.txt) couvrent les dépendances compilées. Le générateur utilise les fichiers de verrouillage Cargo et npm. L’interface, les polices et les icônes sont locales. Le [mode WebView2 de Tauri](https://v2.tauri.app/distribute/windows-installer/) est `embedBootstrapper` pour la version GitHub et `offlineInstaller` pour les essais locaux. La signature Authenticode des deux programmes d’installation [Microsoft](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution) a été vérifiée.
 
 | Processus séparé Windows x64 | Version prévue | Provenance et licence |
 |---|---|---|

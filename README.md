@@ -6,7 +6,7 @@
   </a>
 </p>
 <p align="center">
-  302 Mo · Installateur non signé · <a href="https://github.com/raphaelmounirpro-creator/Impulsion-Pc-Audio/releases/download/v0.1.0/SHA256SUMS.txt">Empreinte SHA-256</a>
+  8,1 Mo · Installateur non signé · <a href="https://github.com/raphaelmounirpro-creator/Impulsion-Pc-Audio/releases/download/v0.1.0/SHA256SUMS.txt">Empreinte SHA-256</a>
 </p>
 
 **Au premier lancement**, cliquez sur **Télécharger et installer les composants** avec une connexion Internet (jusqu’à 182 Mo). Vous pourrez ensuite écouter vos fichiers locaux hors ligne, en français et sans compte.
@@ -16,7 +16,7 @@
 ## Installer Impulsion Music
 
 1. [Téléchargez l’installateur Windows x64](https://github.com/raphaelmounirpro-creator/Impulsion-Pc-Audio/releases/download/v0.1.0/Impulsion-Music-0.1.0-x64-setup.exe). Dans le dossier de téléchargement, utilisez `Get-FileHash -Algorithm SHA256 .\Impulsion-Music-0.1.0-x64-setup.exe` dans PowerShell pour comparer son empreinte à celle de la version publiée.
-2. Ouvrez le fichier `.exe`. Il installe Impulsion Music pour votre compte Windows et inclut le programme d’installation de WebView2. L’installateur et le lecteur sont **non signés**. Gardez les protections Windows actives.
+2. Ouvrez le fichier `.exe`. Il installe Impulsion Music pour votre compte Windows. Si WebView2 manque, le programme d’installation le télécharge depuis Microsoft. L’installateur et le lecteur sont **non signés**. Gardez les protections Windows actives.
 3. Lancez le lecteur et autorisez le téléchargement des [quatre composants](THIRD_PARTY_LICENSES.md) depuis GitHub et Gyan.dev. Impulsion vérifie leurs empreintes SHA-256. Une fois la préparation terminée, cliquez sur **Ajouter un dossier** et choisissez votre musique.
 4. Pour désinstaller, quittez le lecteur puis utilisez Paramètres Windows → Applications → Applications installées → Impulsion Music. Conservez les données de l’application pour retrouver votre profil. Les composants téléchargés séparément peuvent rester dans le dossier `binaries` après la désinstallation.
 

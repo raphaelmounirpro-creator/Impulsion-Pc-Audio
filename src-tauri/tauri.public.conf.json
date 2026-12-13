@@ -1,5 +1,11 @@
 {
   "bundle": {
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper",
+        "silent": true
+      }
+    },
     "resources": [
       "notices/**/*",
       "binaries/licenses/**/*",
