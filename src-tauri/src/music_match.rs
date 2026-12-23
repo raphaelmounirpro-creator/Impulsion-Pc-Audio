@@ -848,13 +848,10 @@ fn after_known_guests<'a>(mut credit: &'a str, artists: &[String]) -> Option<&'a
     (credit != original).then_some(credit)
 }
 
-fn clean_title<'a>(value: &'a str, artists: &[String]) -> (&'a str, Option<&'static str>) {
-    let value = strip_presentation(value);
-    let (value, version) = [" original mix", " single version"]
-        .into_iter()
-        .find_map(|suffix| value.strip_suffix(suffix).map(|name| (name, Some(suffix))))
-        .unwrap_or((value, None));
-    let value = [" feat ", " featuring ", " ft ", " with ", " avec "]
+fn strip_known_guests<'a>(mut value: &'a str, artists: &[String]) -> &'a str {
+    // Music search results can append "(feat. X)" to a title already ending
+    // in "(avec X)". Each credit must independently match the catalogue.
+    while let Some(name) = [" feat ", " featuring ", " ft ", " with ", " avec "]
         .into_iter()
         .find_map(|marker| {
             let (name, guest) = value.rsplit_once(marker)?;
@@ -864,8 +861,20 @@ fn clean_title<'a>(value: &'a str, artists: &[String]) -> (&'a str, Option<&'sta
                     && matches!(marker, " with " | " avec ")))
             .then_some(name)
         })
-        .unwrap_or(value);
-    (value, version)
+    {
+        value = name;
+    }
+    value
+}
+
+fn clean_title<'a>(value: &'a str, artists: &[String]) -> (&'a str, Option<&'static str>) {
+    let value = strip_known_guests(strip_presentation(value), artists);
+    for suffix in [" original mix", " single version", " album version"] {
+        if let Some(name) = value.strip_suffix(suffix) {
+            return (strip_known_guests(name, artists), Some(suffix));
+        }
+    }
+    (value, None)
 }
 
 fn matches_title(value: &str, title: &str, artists: &[String]) -> bool {
@@ -1087,6 +1096,7 @@ mod tests {
             title: "Test Track".into(),
             artist: Some("Test Artist".into()),
             duration: Some(200.0),
+            cover_url: None,
         };
         let artists = artist_names("Test Artist");
         let mut search = SourceSearch::default();
@@ -1143,6 +1153,7 @@ mod tests {
             title: "Signatune (Thomas Bangalter Edit)".into(),
             artist: Some("DJ Mehdi".into()),
             duration: Some(218.0),
+            cover_url: None,
         };
         let source = verified_recording(&track.url).unwrap();
         let mut media = candidate(source.title, source.publisher, 219);
@@ -1184,6 +1195,7 @@ mod tests {
                 title: title.into(),
                 artist: Some(artist.into()),
                 duration: Some(duration),
+                cover_url: None,
             };
             let expected = verified_recording(&track.url).unwrap();
             let media = resolve(&tools, &track, false, &mut cancel)
@@ -1216,6 +1228,7 @@ mod tests {
             title: "Emotional Prism".into(),
             artist: Some("Mikazuki BIGWAVE".into()),
             duration: Some(273.0),
+            cover_url: None,
         };
         let rejected =
             HashSet::from(["https://soundcloud.com/pinkneontokyo/emotionalprism".into()]);
@@ -1455,6 +1468,7 @@ mod tests {
             title: "Óλά Καλά".into(),
             artist: Some("Artiste".into()),
             duration: Some(200.0),
+            cover_url: None,
             url: String::new(),
         };
         assert_eq!(
@@ -1490,6 +1504,7 @@ mod tests {
             title: "Ballade No. 1 in G Minor, Op. 23".into(),
             artist: Some("Frédéric Chopin,\u{a0}Janusz Olejniczak".into()),
             duration: Some(532.0),
+            cover_url: None,
             url: "https://open.spotify.com/track/2YZmsX1eLeJmbkpyjd30ei".into(),
         };
         let title = normalize(&track.title);
@@ -1638,6 +1653,97 @@ mod tests {
             artist_names("Earth, Wind & Fire,\u{a0}The Emotions"),
             ["earth wind fire", "the emotions"]
         );
+    }
+
+    #[test]
+    fn music_search_keeps_entries_with_repeated_catalogue_guests() {
+        let title = normalize("Le son qui tue (avec Natty)");
+        let artists = artist_names("Rohff,\u{a0}Natty");
+        let entry = |name: &str| PlaylistEntry {
+            id: "hP_jB7DMQpo".into(),
+            url: "https://music.youtube.com/watch?v=hP_jB7DMQpo".into(),
+            title: name.into(),
+            duration: None,
+            creator: None,
+            media_key: None,
+        };
+        let entries = [
+            entry("Le son qui tue (avec Natty) (feat. Natty)"),
+            entry("Le son qui tue (avec Autre) (feat. Natty)"),
+            entry("Le son qui tue (avec Natty) (feat. Autre)"),
+            entry("Le son qui tue (avec Natty) (Remix) (feat. Natty)"),
+        ];
+        let results = ordered_candidates(&entries, &title, &artists, Some(224.0));
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, entries[0].title);
+        let mut source = candidate("Le son qui tue (avec Natty)", "Rohff", 224);
+        source.music.artist = Some("Rohff, Natty".into());
+        assert!(rank(&source, &title, &artists, Some(224.0), true).is_some());
+        source.duration = Some(236.0);
+        assert!(rank(&source, &title, &artists, Some(224.0), true).is_none());
+    }
+
+    #[test]
+    fn album_version_allows_guest_credits_but_rejects_edits_and_other_editions() {
+        let title = "been through the storm";
+        let artists = artist_names("Busta Rhymes,\u{a0}Stevie Wonder");
+        let mut source = candidate(
+            "Been Through The Storm (Album Version)",
+            "Busta Rhymes",
+            247,
+        );
+        source.music.artist = Some("Busta Rhymes, Stevie Wonder".into());
+        assert!(rank(&source, title, &artists, Some(246.0), true).is_some());
+        assert!(matches_title(
+            "Been Through The Storm (Album Version) [feat. Stevie Wonder]",
+            title,
+            &artists
+        ));
+        assert!(!matches_title(
+            &source.title,
+            "been through the storm single version",
+            &artists
+        ));
+        source.title = "Been Through The Storm (Album Version (Edited))".into();
+        assert!(rank(&source, title, &artists, Some(246.0), true).is_none());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "vérifie la recherche en ligne et les métadonnées des deux publications"]
+    async fn network_catalog_guests_and_album_version() {
+        let tools =
+            Tools::load(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("binaries"));
+        let (_tx, mut cancel) = watch::channel(false);
+        for (id, title, artist, duration, key) in [
+            (
+                "6iXDKOdDTkZaY1RuplrLVX",
+                "Le son qui tue (avec Natty)",
+                "Rohff,\u{a0}Natty",
+                224.0,
+                "youtube:hP_jB7DMQpo",
+            ),
+            (
+                "4siAbkWXFyu7yMrpAvlVJt",
+                "Been Through The Storm",
+                "Busta Rhymes,\u{a0}Stevie Wonder",
+                246.0,
+                "youtube:MHatJGFZ5CE",
+            ),
+        ] {
+            let track = CatalogTrack {
+                url: format!("https://open.spotify.com/track/{id}"),
+                title: title.into(),
+                artist: Some(artist.into()),
+                duration: Some(duration),
+                cover_url: None,
+            };
+            let media = resolve(&tools, &track, true, &mut cancel)
+                .await
+                .unwrap_or_else(|error| panic!("{title}: {error:?}"))
+                .unwrap_or_else(|| panic!("{title}: aucune source"));
+            assert_eq!(media.media_key.as_deref(), Some(key), "{title}");
+        }
     }
 
     #[test]

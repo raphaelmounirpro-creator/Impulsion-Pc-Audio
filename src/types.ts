@@ -29,7 +29,9 @@ export interface DownloadRequest {
   tags?: TrackTags | null;
 }
 export type Cover =
-  { kind: "thumbnail"; url: string } | { kind: "local"; path: string };
+  | { kind: "catalog"; track: string; url: string | null; fallback: string | null }
+  | { kind: "thumbnail"; url: string }
+  | { kind: "local"; path: string };
 export interface TrackTags {
   title: string;
   artist?: string | null;
@@ -128,6 +130,7 @@ export interface CatalogTrack {
   artist: string | null;
   duration: number | null;
   url: string;
+  coverUrl?: string | null;
 }
 export interface CatalogProblem {
   track: CatalogTrack;

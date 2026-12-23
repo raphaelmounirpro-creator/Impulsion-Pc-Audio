@@ -950,6 +950,7 @@ impl Queue {
                 title: task.request.title.clone(),
                 artist: task.details.creator.clone(),
                 duration: task.details.duration,
+                cover_url: None,
             };
             search.exclude(&request.url, key.as_deref());
             self.update(&task.id, |t| {
@@ -990,10 +991,16 @@ impl Queue {
                 .media_key
                 .or_else(|| youtube_key(&alternative.url));
             request.url = alternative.url;
+            if let Some(crate::domain::Cover::Catalog { fallback, .. }) =
+                request.tags.as_mut().and_then(|tags| tags.cover.as_mut())
+            {
+                *fallback = alternative.music.thumbnail;
+            }
             clean_work(root, &task.id)?;
             std::fs::create_dir(work)?;
             self.update(&task.id, |t| {
                 t.request.url = request.url.clone();
+                t.request.tags.clone_from(&request.tags);
                 t.media_key = key.clone();
             })?;
             replacements += 1;
@@ -1508,6 +1515,7 @@ mod tests {
             title: "Titre".into(),
             artist: None,
             duration: None,
+            cover_url: None,
         }];
         assert!(f
             .queue
@@ -1593,6 +1601,7 @@ mod tests {
             title: "Mon titre".into(),
             artist: Some("Mon artiste".into()),
             duration: Some(211.0),
+            cover_url: None,
         }];
         assert_eq!(
             f.queue

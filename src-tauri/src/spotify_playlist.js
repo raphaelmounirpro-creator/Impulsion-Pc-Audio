@@ -20,11 +20,14 @@
       .map((artist) => artist.textContent.trim()).filter(Boolean).join(",\u00a0");
     const cells = row.querySelectorAll('[role="gridcell"]');
     const time = cells[cells.length - 1]?.textContent.trim().match(/^(\d+):([0-5]\d)$/);
+    const cover = row.querySelector('img');
     rows.push({
       position,
       path: "/track/" + path[1],
       title: title.textContent.trim(),
       artists,
+      cover: cover?.naturalWidth >= 300 && cover.naturalHeight >= 300
+        ? cover.currentSrc : null,
       seconds: time ? Number(time[1]) * 60 + Number(time[2]) : null,
     });
   }

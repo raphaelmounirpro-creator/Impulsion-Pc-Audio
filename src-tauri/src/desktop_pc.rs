@@ -72,6 +72,7 @@ pub async fn lookup(
     artist: String,
     album: String,
     release: Option<String>,
+    release_group: Option<String>,
     wifi: bool,
 ) -> Result<Value> {
     if wifi {
@@ -84,10 +85,13 @@ pub async fn lookup(
         &mut rx,
         Duration::from_secs(22),
         move |client| {
-            if let Some(id) = release {
+            if let Some((kind, id)) = release
+                .map(|id| ("release", id))
+                .or_else(|| release_group.map(|id| ("release-group", id)))
+            {
                 let id = uuid::Uuid::parse_str(&id).map_err(AppError::internal)?;
                 let url = Url::parse(&format!(
-                    "https://coverartarchive.org/release/{id}/front-500"
+                    "https://coverartarchive.org/{kind}/{id}/front-500"
                 ))
                 .map_err(AppError::internal)?;
                 return Ok(Value::String(crate::mp3_tags::data_url(&client.image(
@@ -125,6 +129,91 @@ pub async fn lookup(
 }
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    #[ignore = "service public Cover Art Archive"]
+    async fn public_cover_image() {
+        // Orelsan, La fête est finie (édition numérique de 2017).
+        let image = super::lookup(
+            String::new(),
+            String::new(),
+            String::new(),
+            Some("3fc5e182-8af1-4ad4-838c-5ae912cdaed2".into()),
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        let url = image.as_str().unwrap();
+        assert!(url.starts_with("data:image/"));
+        println!("Pochette · {} caractères", url.len());
+    }
+
+    #[tokio::test]
+    #[ignore = "services publics MusicBrainz et Cover Art Archive"]
+    async fn public_album_cover() {
+        let results = super::lookup(
+            "Basique".into(),
+            "Orelsan".into(),
+            String::new(),
+            None,
+            None,
+            false,
+        )
+        .await
+        .unwrap();
+        let recording = results
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| {
+                r["title"] == "Basique"
+                    && r["artist-credit"][0]["name"]
+                        .as_str()
+                        .is_some_and(|s| s.eq_ignore_ascii_case("Orelsan"))
+                    && r["score"].as_u64().is_some_and(|score| score >= 90)
+            })
+            .expect("Enregistrement de Basique par Orelsan");
+        let releases = recording["releases"].as_array().unwrap();
+        let edition = releases
+            .iter()
+            .find(|r| {
+                r["release-group"]["primary-type"] == "Album"
+                    && r["release-group"]["secondary-types"]
+                        .as_array()
+                        .is_none_or(Vec::is_empty)
+            })
+            .unwrap_or(&releases[0]);
+        let id = edition["id"].as_str().unwrap();
+        let group = edition["release-group"]["id"].as_str();
+        for (release, release_group) in [(Some(id), None), (None, group)] {
+            if release.is_none() && release_group.is_none() {
+                break;
+            }
+            let result = super::lookup(
+                String::new(),
+                String::new(),
+                String::new(),
+                release.map(str::to_owned),
+                release_group.map(str::to_owned),
+                false,
+            )
+            .await;
+            match result {
+                Ok(image) => {
+                    let url = image.as_str().unwrap();
+                    assert!(url.starts_with("data:image/"));
+                    println!("{} · {} caractères", edition["title"], url.len());
+                    return;
+                }
+                Err(e) if e.code == "MEDIA_UNAVAILABLE" => {
+                    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+                }
+                Err(e) => panic!("{e:?}"),
+            }
+        }
+        panic!("Pochette indisponible pour {}", edition["title"]);
+    }
+
     #[tokio::test]
     #[ignore = "service public facultatif"]
     async fn public_playlist() {

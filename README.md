@@ -58,6 +58,10 @@ Le JSON PulseMusic v2 exclut audio, images, contenu de la file, paramètres rés
 3. Vérifier les cases, le format et la destination. Le dossier proposé est Musique\\Impulsion. Confirmer uniquement un contenu dont l’enregistrement est autorisé par le titulaire des droits et la source. Une recherche peut échouer faute d’identité, de durée, d’autorisation ou de disponibilité. Ne pas substituer un autre titre.
 4. Les tâches sont conservées dans SQLite. Réessayer une interruption manuellement. Réindexer les fichiers terminés si le transfert est terminé mais le fichier manque dans Musique. Les fichiers intermédiaires ne garantissent pas une reprise au dernier octet.
 
+Les fichiers déjà enregistrés dans le même format et les titres déjà en attente apparaissent sous **Doublons ignorés**. Déplier ce résumé pour voir les titres concernés. Les erreurs de recherche restent affichées séparément.
+
+Pour les nouveaux MP3 importés depuis Spotify ou Deezer, Impulsion privilégie la pochette du titre et utilise la miniature de la source en secours. Pour un morceau déjà importé dont le transfert figure encore dans l’historique, ouvrir **Musique → ⋯ → Pochette du catalogue**. Vérifier l’image puis choisir **Accepter** pour la conserver dans Impulsion sans modifier le fichier. **MusicBrainz · Infos et pochettes** permet aussi de rechercher une édition par ses métadonnées.
+
 ## Stockage et confidentialité
 
 Les bases `music.sqlite` et `imports.sqlite` se trouvent sous `%LOCALAPPDATA%\\be.raph.impulsion.pc`. Le profil comprend dossiers, noms, historique, file, préférences, images choisies, brouillon et liens. Il n’est pas chiffré par l’application. Le journal exportable est limité à 300 erreurs catégorisées. Aucune télémétrie applicative. Le presse-papiers n’est consulté que par l’action Coller. Le réseau dépend des demandes d’import ou de recherche et des réglages d’automatisation.

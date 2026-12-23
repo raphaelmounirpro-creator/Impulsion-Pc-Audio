@@ -1,5 +1,20 @@
 # Impulsion Music PC 0.1.0
 
+## Import et pochettes du 23 décembre 2026
+
+- 102 tests Rust et 44 tests Vitest réussis. Les trois parcours de navigation ont réussi avec Brave en 1 280, 860 et 600 pixels de large.
+- Le moteur a identifié les deux publications recherchées malgré la répétition du nom d’un invité et la mention « Album Version ». La vérification s’est limitée aux métadonnées et aux formats disponibles.
+- La bibliothèque a relu 28 images intégrées. Les 28 fiches Spotify correspondantes ont fourni une pochette, dont quatre légèrement rectangulaires. Une erreur de réseau temporaire a nécessité une seconde demande. Les imports prévoient désormais une nouvelle tentative automatique dans ce cas.
+- Les tests sur MP3 temporaires ont confirmé l’intégration et la relecture de pochettes Spotify de 640 × 640 pixels et Deezer de 1 000 × 1 000 pixels. La recherche MusicBrainz et le chargement de la pochette depuis Cover Art Archive ont également réussi.
+- Dans le lecteur Windows avec un profil jetable, la répétition d’un import a produit un résumé de doublon sans alerte ni nouveau transfert. L’acceptation d’une pochette de catalogue a modifié l’affichage en conservant le SHA-256 du MP3.
+
+Pour refaire les contrôles en ligne, utiliser les commandes suivantes depuis le dossier du projet. Les services publics peuvent limiter les requêtes ou changer les publications disponibles.
+
+```powershell
+cargo test --manifest-path src-tauri/Cargo.toml --release --locked --lib network_catalog_ -- --ignored --nocapture
+cargo test --manifest-path src-tauri/Cargo.toml --release --locked --lib public_album_cover -- --ignored --nocapture
+```
+
 ## Installateur GitHub du 13 décembre 2026
 
 Le paquet public de 8 069 394 octets a pour SHA-256 `c6b55cec24f42a95f8d34f94f9357b3224b4de9112fead75282afacebc159050`. L’extraction du NSIS avec 7-Zip confirme la présence du lecteur, de l’installateur en ligne de WebView2 (signature valide), des licences et des notices. Aucun des quatre exécutables à télécharger au premier lancement ne figure dans le paquet.

@@ -308,8 +308,12 @@ mod desktop {
                 .filter(|(id, _)| *id == session_id)
                 .map(|(_, i)| i.clone());
             if let Some(index) = index {
-                if let Some(path) = index.find(&queue.storage, &track, &mut cancel).await {
-                    return Err(AppError::new("ISRC_MATCH", path.display().to_string()));
+                if index
+                    .find(&queue.storage, &track, &mut cancel)
+                    .await
+                    .is_some()
+                {
+                    return Err(AppError::new("ISRC_MATCH", "Enregistrement déjà présent."));
                 }
             }
         }
@@ -384,6 +388,17 @@ mod desktop {
     async fn fetch_thumbnail(url: String) -> Result<String> {
         let (_tx, mut cancel) = watch::channel(false);
         let bytes = crate::mp3_tags::fetch_thumbnail(&url, &mut cancel).await?;
+        crate::mp3_tags::data_url(&bytes)
+    }
+    #[tauri::command]
+    async fn catalog_cover(track: String, wifi: bool) -> Result<String> {
+        if wifi {
+            return Err(crate::library::fail(
+                "Le trajet Wi-Fi ne peut pas être vérifié.",
+            ));
+        }
+        let (_tx, mut cancel) = watch::channel(false);
+        let bytes = crate::mp3_tags::catalog_artwork(&track, None, &mut cancel).await?;
         crate::mp3_tags::data_url(&bytes)
     }
     #[derive(serde::Serialize)]
@@ -698,6 +713,7 @@ mod desktop {
                     get_existing_catalog_outputs,
                     get_destination_space,
                     fetch_thumbnail,
+                    catalog_cover,
                     choose_cover_image,
                     preview_library_tags,
                     save_library_tags,

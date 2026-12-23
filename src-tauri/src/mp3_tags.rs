@@ -72,7 +72,9 @@ fn base64(bytes: &[u8]) -> String {
 pub fn read_local(path: &Path) -> Result<(PathBuf, Vec<u8>)> {
     let path = security::local_file(path, COVER_EXTENSIONS)?;
     let mut bytes = Vec::new();
-    std::fs::File::open(&path)?.take((IMAGE_LIMIT + 1) as u64).read_to_end(&mut bytes)?;
+    std::fs::File::open(&path)?
+        .take((IMAGE_LIMIT + 1) as u64)
+        .read_to_end(&mut bytes)?;
     if bytes.len() > IMAGE_LIMIT {
         return Err(AppError::new(
             "INVALID_MEDIA",
@@ -83,27 +85,90 @@ pub fn read_local(path: &Path) -> Result<(PathBuf, Vec<u8>)> {
     Ok((path, bytes))
 }
 
-/// Downloads a video thumbnail through the public-address broker.
+/// Downloads artwork through the public-address broker.
 #[cfg(windows)]
-pub async fn fetch_thumbnail(url: &str, cancel: &mut watch::Receiver<bool>) -> Result<Vec<u8>> {
-    let url = thumbnail_url(url)?;
+async fn fetch_image(
+    url: url::Url,
+    hosts: crate::net::Hosts,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<Vec<u8>> {
     let bytes = crate::net::run(
         cancel,
         Duration::from_secs(30),
-        move |client| client.image(&url, crate::domain::THUMBNAIL_HOSTS, IMAGE_LIMIT),
+        move |client| client.image(&url, hosts, IMAGE_LIMIT),
         |_| {},
     )
     .await?;
     image_type(&bytes).ok_or_else(unreadable)?;
     Ok(bytes)
 }
-#[cfg(not(windows))]
-pub async fn fetch_thumbnail(url: &str, _: &mut watch::Receiver<bool>) -> Result<Vec<u8>> {
-    thumbnail_url(url)?;
-    Err(AppError::new(
-        "UNSUPPORTED_URL",
-        "La miniature n’est téléchargeable que sous Windows.",
-    ))
+pub async fn fetch_thumbnail(url: &str, cancel: &mut watch::Receiver<bool>) -> Result<Vec<u8>> {
+    let url = thumbnail_url(url)?;
+    #[cfg(windows)]
+    return fetch_image(url, crate::domain::THUMBNAIL_HOSTS, cancel).await;
+    #[cfg(not(windows))]
+    {
+        let _ = (url, cancel);
+        Err(AppError::new(
+            "UNSUPPORTED_URL",
+            "La miniature n’est téléchargeable que sous Windows.",
+        ))
+    }
+}
+
+pub(crate) async fn catalog_artwork(
+    track: &str,
+    url: Option<&str>,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<Vec<u8>> {
+    let first = catalog_artwork_once(track, url, cancel).await;
+    // A transient failure shouldn't replace an available album cover with a
+    // video thumbnail. Respect access restrictions and rate limits immediately.
+    if !matches!(&first, Err(error) if error.code == "NETWORK_ERROR") {
+        return first;
+    }
+    tokio::select! {
+        _ = cancel.changed() => Err(process::cancelled()),
+        _ = tokio::time::sleep(Duration::from_millis(1250)) => {
+            catalog_artwork_once(track, url, cancel).await
+        }
+    }
+}
+
+async fn catalog_artwork_once(
+    track: &str,
+    url: Option<&str>,
+    cancel: &mut watch::Receiver<bool>,
+) -> Result<Vec<u8>> {
+    let track = crate::catalog::track_identity(track).ok_or_else(unreadable)?;
+    let url = match url {
+        Some(url) => crate::domain::catalog_cover_url(url)?,
+        None => {
+            // Spotify's embedded playlist omits artwork outside the first page.
+            let catalog = tokio::time::timeout(
+                Duration::from_secs(12),
+                crate::catalog::import(&track, cancel),
+            )
+            .await
+            .map_err(|_| AppError::new("PROCESS_TIMEOUT", "Pochette indisponible."))??;
+            let url = catalog
+                .tracks
+                .iter()
+                .find(|row| row.url == track)
+                .and_then(|row| row.cover_url.as_deref())
+                .ok_or_else(|| {
+                    AppError::new("NO_COVER", "Le catalogue ne fournit pas de pochette.")
+                })?;
+            crate::domain::catalog_cover_url(url)?
+        }
+    };
+    #[cfg(windows)]
+    return fetch_image(url, crate::domain::CATALOG_IMAGE_HOSTS, cancel).await;
+    #[cfg(not(windows))]
+    {
+        let _ = url;
+        Err(AppError::new("UNSUPPORTED_URL", "Pochette inaccessible."))
+    }
 }
 
 async fn ffmpeg(
@@ -157,6 +222,18 @@ async fn cover_source(
     cancel: &mut watch::Receiver<bool>,
 ) -> Result<PathBuf> {
     let bytes = match cover {
+        Cover::Catalog {
+            track,
+            url,
+            fallback,
+        } => match catalog_artwork(track, url.as_deref(), cancel).await {
+            Ok(bytes) => bytes,
+            Err(error) if error.code == "DOWNLOAD_CANCELLED" => return Err(error),
+            Err(error) => match fallback {
+                Some(url) => fetch_thumbnail(url, cancel).await?,
+                None => return Err(error),
+            },
+        },
         Cover::Thumbnail { url } => fetch_thumbnail(url, cancel).await?,
         Cover::Local { path } => {
             read_local(Path::new(path))
@@ -314,6 +391,100 @@ pub async fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(windows, feature = "desktop"))]
+    #[tokio::test]
+    #[ignore = "vérification séquentielle des pochettes de titres de catalogue fournis"]
+    async fn network_playlist_covers() {
+        use lofty::picture::{Picture, PictureInformation};
+        let tracks = std::env::var("IMPULSION_ARTWORK_TRACKS").unwrap();
+        let (_tx, mut cancel) = watch::channel(false);
+        let mut found = 0;
+        let mut square = 0;
+        let mut total = 0;
+        for track in tracks.split_whitespace() {
+            if total > 0 {
+                tokio::time::sleep(Duration::from_millis(1250)).await;
+            }
+            total += 1;
+            match catalog_artwork(track, None, &mut cancel).await {
+                Ok(bytes) => {
+                    let pic = Picture::from_reader(&mut std::io::Cursor::new(bytes)).unwrap();
+                    let size = PictureInformation::from_picture(&pic).unwrap();
+                    eprintln!("Titre {total} : {} × {}", size.width, size.height);
+                    if size.width > 0 && size.height > 0 {
+                        found += 1;
+                        if size.width == size.height {
+                            square += 1;
+                        }
+                    }
+                }
+                Err(error) => {
+                    eprintln!("Titre {total} : {}", error.code);
+                    if error.code == "MEDIA_RATE_LIMITED" {
+                        break;
+                    }
+                }
+            }
+        }
+        eprintln!("{found} pochettes lues sur {total} titres examinés, dont {square} carrées.");
+        assert!(total > 0);
+        assert_eq!(found, tracks.split_whitespace().count());
+    }
+
+    #[cfg(all(windows, feature = "desktop"))]
+    #[tokio::test]
+    #[ignore = "lit deux pochettes publiques puis les vérifie sur des MP3 temporaires avec FFmpeg"]
+    async fn network_catalog_artwork() {
+        use lofty::{
+            file::TaggedFileExt,
+            picture::{PictureInformation, PictureType},
+        };
+        let tools = Tools::load(Path::new(env!("CARGO_MANIFEST_DIR")).join("binaries"));
+        let (_tx, mut cancel) = watch::channel(false);
+        for track in [
+            "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8",
+            "https://www.deezer.com/track/906864",
+        ] {
+            let work = tempfile::tempdir().unwrap();
+            let input = work.path().join("silence.mp3");
+            let args = ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", "1"]
+                .map(String::from)
+                .to_vec();
+            ffmpeg(&tools, args, work.path(), &input, &mut cancel)
+                .await
+                .unwrap();
+            let tags = TrackTags {
+                title: "Test".into(),
+                artist: None,
+                cover: Some(Cover::Catalog {
+                    track: track.into(),
+                    url: None,
+                    fallback: None,
+                }),
+            }
+            .checked()
+            .unwrap();
+            let (path, warning) = apply(&tools, &input, &tags, work.path(), &mut cancel)
+                .await
+                .unwrap();
+            assert!(warning.is_none(), "{track} {warning:?}");
+            let file = lofty::read_from_path(&path).unwrap();
+            let pic = file.primary_tag().unwrap().pictures().first().unwrap();
+            assert_eq!(pic.pic_type(), PictureType::CoverFront);
+            let size = PictureInformation::from_picture(pic).unwrap();
+            assert!(size.width.min(size.height) >= 300);
+            assert_eq!(
+                crate::library::artwork_for_path(&path).unwrap(),
+                Some(data_url(pic.data()).unwrap())
+            );
+            eprintln!(
+                "{track} : pochette intégrée et relue, {} × {}",
+                size.width, size.height
+            );
+        }
+    }
+
     #[test]
     fn base64_matches_rfc_4648_vectors() {
         for (input, expected) in [

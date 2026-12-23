@@ -6,12 +6,16 @@ export type Recording = {
   score: number;
   title: string;
   length: number;
-  "artist-credit"?: { name: string }[];
+  "artist-credit"?: { name: string; joinphrase?: string }[];
   releases?: {
     title: string;
     id: string;
     date?: string;
-    "release-group"?: { id: string };
+    "release-group"?: {
+      id: string;
+      "primary-type"?: string;
+      "secondary-types"?: string[];
+    };
   }[];
 };
 export type Suggestion = {
@@ -33,47 +37,129 @@ export const meta = {
 };
 let next = 0;
 const pause = (n: number) => new Promise((resolve) => setTimeout(resolve, n));
-export async function search(s: Song) {
+async function waitForLookup() {
+  const scheduled = Math.max(Date.now(), next);
+  next = scheduled + 1200;
+  await pause(scheduled - Date.now());
+}
+export async function search(s: Song, stopped = () => false) {
   if (!s.credited && !pc.u.fix[s.id]?.title)
     throw Error(
       "Indiquez un titre confirmé avant la recherche pour ne pas envoyer le nom du fichier.",
     );
   if (pc.u.wifi) throw Error("Le trajet Wi-Fi ne peut pas être vérifié.");
-  const scheduled = Math.max(Date.now(), next);
-  next = scheduled + 1200;
-  await pause(scheduled - Date.now());
-  if (pc.u.wifi || (meta.cancel && meta.running))
-    throw Error("Recherche interrompue.");
-  return (
-    (await invoke<Recording[]>("lookup", {
-      title: s.title,
-      artist: s.artist === "Artiste inconnu" ? "" : s.artist,
-      album: s.album === "Album inconnu" ? "" : s.album,
-      wifi: pc.u.wifi,
-    })) || []
+  const request = async () => {
+    await waitForLookup();
+    if (pc.u.wifi || stopped()) throw Error("Recherche interrompue.");
+    return (
+      (await invoke<Recording[]>("lookup", {
+        title: s.title,
+        artist: s.artist === "Artiste inconnu" ? "" : s.artist,
+        album: s.album === "Album inconnu" ? "" : s.album,
+        wifi: pc.u.wifi,
+      })) || []
+    );
+  };
+  try {
+    return await request();
+  } catch (e) {
+    if ((e as { code?: string } | null)?.code !== "NETWORK_ERROR" || stopped())
+      throw e;
+    await pause(1600);
+    return request();
+  }
+}
+const key = (s: string) => norm(s).replace(/[’‘]/g, "'").replace(/\s+/gu, " ");
+const knownAlbum = (s: Song) => !!s.album && s.album !== "Album inconnu";
+export function artistCredit(r: Recording) {
+  const artists = r["artist-credit"] ?? [];
+  return artists
+    .map(
+      (a, i) => a.name + (a.joinphrase ?? (i + 1 < artists.length ? ", " : "")),
+    )
+    .join("");
+}
+export function preferredRelease(s: Song, r: Recording) {
+  const editions = r.releases ?? [];
+  const match = knownAlbum(s)
+    ? editions.find((e) => key(e.title) === key(s.album))
+    : editions.find((e) => {
+        const group = e["release-group"];
+        return (
+          group?.["primary-type"] === "Album" &&
+          !group["secondary-types"]?.length
+        );
+      });
+  return match ?? editions[0];
+}
+
+/** Try the selected edition, its release group, then one other edition of the same album. */
+export async function albumCover(s: Song, r: Recording, stopped = () => false) {
+  const edition = preferredRelease(s, r);
+  if (!edition) throw Error("Aucun album associé à ce titre.");
+  const group = edition["release-group"]?.id;
+  const other = r.releases?.find(
+    (e) =>
+      e.id !== edition.id &&
+      key(e.title) === key(edition.title) &&
+      (!group || e["release-group"]?.id === group),
   );
+  const choices = [
+    { release: edition.id },
+    ...(group ? [{ releaseGroup: group }] : []),
+    ...(other ? [{ release: other.id }] : []),
+  ];
+  const check = () => {
+    if (pc.u.wifi) throw Error("Le trajet Wi-Fi ne peut pas être vérifié.");
+    if (stopped()) throw Error("Recherche interrompue.");
+  };
+  for (const choice of choices) {
+    check();
+    await waitForLookup();
+    check();
+    try {
+      const image = await invoke<string>("lookup", {
+        title: "",
+        artist: "",
+        album: "",
+        ...choice,
+        wifi: pc.u.wifi,
+      });
+      check();
+      return image;
+    } catch (e) {
+      const code = (e as { code?: string } | null)?.code;
+      if (code !== "MEDIA_UNAVAILABLE" && code !== "INVALID_MEDIA") throw e;
+    }
+  }
+  throw Error("Aucune pochette disponible pour cet album.");
 }
 export function identify(s: Song, r: Recording) {
-  const artist = r["artist-credit"]?.[0]?.name || "",
-    album = r.releases?.[0];
+  const artist = artistCredit(r),
+    names = (r["artist-credit"] ?? []).map((a) => a.name).join(", "),
+    album = preferredRelease(s, r);
   const data: Fix = {};
   if (!s.artist || s.artist === "Artiste inconnu") data.artist = artist;
-  if (!s.album || s.album === "Album inconnu") data.album = album?.title;
+  if (!knownAlbum(s)) data.album = album?.title;
   const year = Number(album?.date?.slice(0, 4));
   if (!s.year && year > 0 && year <= 9999) data.year = year;
   const certain =
     r.score >= 90 &&
     !!s.artist &&
+    s.artist !== "Artiste inconnu" &&
     !!artist &&
-    norm(artist) === norm(s.artist) &&
-    norm(r.title) === norm(s.title) &&
+    (key(artist) === key(s.artist) || key(names) === key(s.artist)) &&
+    key(r.title) === key(s.title) &&
     !!r.length &&
     !!s.duration &&
     Math.abs(r.length - s.duration) <= 3000;
   return {
     certain,
     fix: Object.fromEntries(Object.entries(data).filter(([, v]) => v)) as Fix,
-    release: album?.id,
+    release:
+      album && (!knownAlbum(s) || key(album.title) === key(s.album))
+        ? album.id
+        : undefined,
   };
 }
 export const cacheSize = () =>
@@ -120,42 +206,34 @@ export async function complete(all: boolean, auto = false) {
       meta.step++;
       update();
       try {
-        let results: Recording[];
-        try {
-          results = await search(s);
-        } catch {
-          await pause(1600);
-          if (stopped()) break;
-          results = await search(s);
-        }
+        const results = await search(s, stopped);
         if (stopped()) break;
-        const r = results.find((v) => v.score >= 60);
-        if (!r) {
+        const matches = results
+          .filter((r) => r.score >= 60)
+          .map((r) => ({ r, ...identify(s, r) }));
+        const match =
+          matches.find((m) => m.certain && m.release) ??
+          matches.find((m) => m.certain) ??
+          matches[0];
+        if (!match) {
           meta.missed++;
           continue;
         }
-        const { certain, fix, release } = identify(s, r);
+        const { r, certain, fix, release } = match;
         if (certain) {
           const u = pc.u;
           meta.identified++;
           if (Object.keys(fix).length) u.fix[s.id] = { ...fix, ...u.fix[s.id] };
-          if (
-            release &&
-            u.autoArt &&
-            !u.art[s.id] &&
-            !u.cached?.[s.id] &&
-            !(await invoke("artwork", { id: s.id })) &&
-            !stopped()
-          ) {
+          const skipArt = () =>
+            stopped() ||
+            pc.u !== u ||
+            !u.autoArt ||
+            !!u.art[s.id] ||
+            !!u.cached?.[s.id];
+          if (release && !skipArt()) {
             try {
-              const image = await invoke<string>("lookup", {
-                title: "",
-                artist: "",
-                album: "",
-                release,
-                wifi: pc.u.wifi,
-              });
-              if (!stopped() && u.autoArt) {
+              if (!(await invoke("artwork", { id: s.id }))) {
+                const image = await albumCover(s, r, skipArt);
                 u.cached ??= {};
                 u.cached[s.id] = image;
                 while (cacheSize() > 16 * 1024 * 1024)
@@ -171,8 +249,8 @@ export async function complete(all: boolean, auto = false) {
             id: s.id,
             data: {
               title: r.title,
-              artist: r["artist-credit"]?.[0]?.name,
-              album: r.releases?.[0]?.title,
+              artist: artistCredit(r),
+              album: preferredRelease(s, r)?.title,
               ...fix,
             },
             score: r.score,

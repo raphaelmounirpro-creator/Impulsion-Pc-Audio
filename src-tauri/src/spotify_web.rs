@@ -34,6 +34,7 @@ struct TrackRow {
     title: Option<String>,
     artists: Option<String>,
     seconds: Option<f64>,
+    cover: Option<String>,
 }
 
 impl TrackRow {
@@ -43,6 +44,10 @@ impl TrackRow {
             title: clean_text(self.title.as_deref()?)?,
             artist: self.artists.as_deref().and_then(clean_text),
             duration: self.seconds.filter(|value| (1.0..=36000.0).contains(value)),
+            cover_url: self
+                .cover
+                .as_deref()
+                .and_then(|url| crate::domain::catalog_cover_url(url).ok().map(Into::into)),
         })
     }
 }
@@ -96,8 +101,20 @@ impl SpotifyReader {
         let Ok(_active) = self.0.try_lock() else {
             return;
         };
-        if let Ok(playlist) = read_public_playlist(app, &catalog.url, catalog.total_tracks).await {
+        if let Ok(mut playlist) =
+            read_public_playlist(app, &catalog.url, catalog.total_tracks).await
+        {
             if playlist.tracks.len() >= catalog.tracks.len() {
+                let covers: std::collections::HashMap<_, _> = catalog
+                    .tracks
+                    .iter()
+                    .filter_map(|t| Some((&t.url, t.cover_url.as_ref()?)))
+                    .collect();
+                for track in &mut playlist.tracks {
+                    if let Some(cover) = covers.get(&track.url) {
+                        track.cover_url = Some((*cover).clone());
+                    }
+                }
                 let total = catalog.total_tracks.unwrap_or(0).max(playlist.total);
                 catalog.total_tracks = Some(total);
                 catalog.partial = playlist.tracks.len() < total;

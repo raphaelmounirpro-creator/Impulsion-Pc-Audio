@@ -34,11 +34,19 @@ impl Status {
                 )
                 | (
                     Self::Downloading,
-                    Self::Analyzing | Self::Processing | Self::Failed | Self::Cancelled | Self::Interrupted
+                    Self::Analyzing
+                        | Self::Processing
+                        | Self::Failed
+                        | Self::Cancelled
+                        | Self::Interrupted
                 )
                 | (
                     Self::Processing,
-                    Self::Analyzing | Self::Completed | Self::Failed | Self::Cancelled | Self::Interrupted
+                    Self::Analyzing
+                        | Self::Completed
+                        | Self::Failed
+                        | Self::Cancelled
+                        | Self::Interrupted
                 )
                 | (
                     Self::Failed | Self::Cancelled | Self::Interrupted,
@@ -93,6 +101,13 @@ pub struct DownloadRequest {
 
 /// Hosts that serve YouTube and SoundCloud artwork.
 pub const THUMBNAIL_HOSTS: &[&str] = &["ytimg.com", "ggpht.com", "sndcdn.com"];
+pub(crate) const CATALOG_IMAGE_HOSTS: &[&str] = &[
+    "i.scdn.co",
+    "image-cdn-ak.spotifycdn.com",
+    "image-cdn-fa.spotifycdn.com",
+    "cdn-images.dzcdn.net",
+    "e-cdns-images.dzcdn.net",
+];
 pub const COVER_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 const TAG_LIMIT: usize = 500;
 
@@ -109,10 +124,33 @@ pub struct TrackTags {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Cover {
+    /// Artwork for this exact catalogue track. Older playlists may omit its URL.
+    Catalog {
+        track: String,
+        url: Option<String>,
+        fallback: Option<String>,
+    },
     /// Video thumbnail, downloaded again for each attempt.
     Thumbnail { url: String },
     /// Image chosen by the user through the native dialog.
     Local { path: String },
+}
+
+pub(crate) fn catalog_cover_url(input: &str) -> Result<url::Url> {
+    let url = crate::security::parse_public_https(input)?;
+    let host = url.host_str().unwrap_or_default();
+    let prefix = if host.ends_with(".dzcdn.net") {
+        "/images/cover/"
+    } else {
+        "/image/"
+    };
+    if !CATALOG_IMAGE_HOSTS.contains(&host) || !url.path().starts_with(prefix) {
+        return Err(AppError::new(
+            "UNSUPPORTED_URL",
+            "Cette adresse de pochette n’est pas autorisée.",
+        ));
+    }
+    Ok(url)
 }
 
 fn tag_text(value: &str) -> Option<String> {
@@ -171,6 +209,25 @@ impl TrackTags {
         })?;
         let cover = match &self.cover {
             None => None,
+            Some(Cover::Catalog {
+                track,
+                url,
+                fallback,
+            }) => Some(Cover::Catalog {
+                track: crate::catalog::track_identity(track).ok_or_else(|| {
+                    AppError::new("INVALID_CATALOG", "Adresse de titre non valide.")
+                })?,
+                url: url
+                    .as_deref()
+                    .map(catalog_cover_url)
+                    .transpose()?
+                    .map(Into::into),
+                fallback: fallback
+                    .as_deref()
+                    .map(thumbnail_url)
+                    .transpose()?
+                    .map(Into::into),
+            }),
             Some(Cover::Thumbnail { url }) => Some(Cover::Thumbnail {
                 url: thumbnail_url(url)?.to_string(),
             }),
@@ -513,5 +570,37 @@ mod tests {
         assert!(thumbnail_url("https://evil.example/a.jpg").is_err());
         assert!(thumbnail_url("https://i.ytimg.com:8443/a.jpg").is_err());
         assert!(thumbnail_url("http://i.ytimg.com/a.jpg").is_err());
+    }
+
+    #[test]
+    fn catalog_covers_only_accept_music_artwork_and_a_valid_track() {
+        let tags = |track: &str, url: &str, fallback: &str| TrackTags {
+            title: "Illustration".into(),
+            artist: None,
+            cover: Some(Cover::Catalog {
+                track: track.into(),
+                url: Some(url.into()),
+                fallback: Some(fallback.into()),
+            }),
+        };
+        let track = "https://open.spotify.com/track/4PTG3Z6ehGkBFwjybzWkR8";
+        let image = "https://i.scdn.co/image/abc";
+        let fallback = "https://i.ytimg.com/vi/abc/maxresdefault.jpg";
+        assert!(tags(track, image, fallback).checked().is_ok());
+        assert!(tags(track, image, "https://example.org/a.jpg")
+            .checked()
+            .is_err());
+        assert!(tags("https://www.deezer.com/album/42", image, fallback)
+            .checked()
+            .is_err());
+        for bad in [
+            "http://i.scdn.co/image/abc",
+            "https://i.scdn.co.example.org/image/abc",
+            "https://i.scdn.co/preview/audio",
+            "https://user@i.scdn.co/image/abc",
+            "https://cdn-images.dzcdn.net:8443/images/cover/abc",
+        ] {
+            assert!(tags(track, bad, fallback).checked().is_err());
+        }
     }
 }

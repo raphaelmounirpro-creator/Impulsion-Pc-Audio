@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Clipboard,
@@ -21,9 +21,9 @@ import {
   playlist,
   commit,
 } from "./player";
-import { known, unique, time } from "./model";
+import { known, norm, unique, time, type Song } from "./model";
 import { desktop, native, errorMessage } from "./services/native";
-import type { CatalogTrack, OutputOptions, Task } from "./types";
+import type { CatalogTrack, Cover, OutputOptions, Task } from "./types";
 import { statuses, size, terminal } from "./utils";
 type Row = CatalogTrack & { catalog: boolean; on: boolean };
 type Draft = {
@@ -34,8 +34,39 @@ type Draft = {
   notes: string;
 };
 const empty: Draft = { text: "", format: "mp3", rows: [], name: "", notes: "" };
-function present(r: CatalogTrack) {
-  return pc.songs.find((s) => known(s, r.title, r.artist, r.duration));
+function libraryMatches(songs: Song[]) {
+  const byTitle = new Map<string, Song[]>();
+  for (const song of songs) {
+    const key = norm(song.title);
+    const group = byTitle.get(key);
+    if (group) group.push(song);
+    else byTitle.set(key, [song]);
+  }
+  return (r: CatalogTrack) =>
+    byTitle
+      .get(norm(r.title))
+      ?.find((s) => known(s, r.title, r.artist, r.duration));
+}
+function duplicateReason(error: unknown) {
+  if (typeof error !== "object" || !error || !("code" in error)) return;
+  switch (error.code) {
+    case "ISRC_MATCH":
+    case "ALREADY_DOWNLOADED":
+      return "Déjà enregistré";
+    case "DUPLICATE":
+      return "Déjà dans la file";
+  }
+}
+function mp3Cover(row: Row, thumbnail?: string | null): Cover | null {
+  if (row.catalog) {
+    return {
+      kind: "catalog",
+      track: row.url,
+      url: row.coverUrl ?? null,
+      fallback: thumbnail ?? null,
+    };
+  }
+  return thumbnail ? { kind: "thumbnail", url: thumbnail } : null;
 }
 function blocked() {
   return pc.u.wifi && pc.u.allWifi;
@@ -45,7 +76,9 @@ export function Importer() {
     [destination, folder] = useState(""),
     [busy, progress] = useState(""),
     [errors, setErrors] = useState<string[]>([]),
+    [skipped, setSkipped] = useState<string[]>([]),
     [list, select] = useState("");
+  const present = useMemo(() => libraryMatches(pc.songs), [pc.songs]);
   const job = useRef(""),
     cancel = useRef(false);
   function patch(v: Partial<Draft>) {
@@ -96,37 +129,59 @@ export function Importer() {
       destination,
       metadata: true,
     };
-    if (transfer) {
-      if (!chosen.length || !destination) return;
-      if (destination === pc.music + "\\Impulsion") await invoke("destination");
-      const free = await native.destinationSpace(destination);
-      const total = chosen.reduce(
-        (n, r) =>
-          n + (r.duration || 240) * (format === "flac" ? 150000 : 40000),
-        0,
-      );
-      if (
-        !(await confirmAction(
-          "Enregistrer " +
-            chosen.length +
-            " titre(s) en " +
-            format.toUpperCase() +
-            " dans " +
-            destination +
-            " ?\nEstimation " +
-            size(total) +
-            " · Espace libre " +
-            size(free) +
-            "\nConfirmez que vous avez le droit de les enregistrer et que la source l’autorise.",
-        ))
-      )
-        return;
-      if (total > free) return notify("Espace libre insuffisant.");
-    }
     cancel.current = false;
     setErrors([]);
+    setSkipped([]);
     progress("Préparation…");
     try {
+      let pending = chosen;
+      if (transfer) {
+        if (!chosen.length || !destination) return;
+        if (destination === pc.music + "\\Impulsion")
+          await invoke("destination");
+        const catalog = chosen.filter((r) => r.catalog);
+        const existing = new Set<string>();
+        for (let i = 0; i < catalog.length; i += 5000) {
+          const urls = await native.existingCatalogOutputs(
+            catalog.slice(i, i + 5000),
+            output,
+          );
+          if (cancel.current || blocked()) return;
+          urls.forEach((url) => existing.add(url));
+        }
+        if (existing.size) {
+          const saved = (r: Row) => r.catalog && existing.has(r.url);
+          setSkipped(
+            chosen.filter(saved).map((r) => r.title + " · Déjà enregistré"),
+          );
+          pending = chosen.filter((r) => !saved(r));
+          if (!pending.length) return;
+        }
+        const free = await native.destinationSpace(destination);
+        const total = pending.reduce(
+          (n, r) =>
+            n + (r.duration || 240) * (format === "flac" ? 150000 : 40000),
+          0,
+        );
+        if (
+          !(await confirmAction(
+            "Enregistrer " +
+              pending.length +
+              " titre(s) en " +
+              format.toUpperCase() +
+              " dans " +
+              destination +
+              " ?\nEstimation " +
+              size(total) +
+              " · Espace libre " +
+              size(free) +
+              "\nConfirmez que vous avez le droit de les enregistrer et que la source l’autorise.",
+          ))
+        )
+          return;
+        if (total > free) return notify("Espace libre insuffisant.");
+      }
+      if (cancel.current || blocked()) return;
       job.current = await native.startMusicResolution(
         transfer ? output : undefined,
       );
@@ -202,10 +257,15 @@ export function Importer() {
               : "",
           });
       } else {
-        for (const [i, r] of chosen.entries()) {
+        const queued = new Set<string>();
+        for (const [i, r] of pending.entries()) {
           if (cancel.current || blocked()) break;
+          if (queued.has(r.url)) {
+            setSkipped((a) => [...a, r.title + " · Déjà dans la file"]);
+            continue;
+          }
           progress(
-            "Recherche de la source " + (i + 1) + " sur " + chosen.length,
+            "Recherche de la source " + (i + 1) + " sur " + pending.length,
           );
           try {
             if (r.catalog && (!r.artist || !r.duration))
@@ -229,28 +289,29 @@ export function Importer() {
                 ? {
                     title: r.title,
                     artist,
-                    cover: media.music?.thumbnail
-                      ? {
-                          kind: "thumbnail" as const,
-                          url: media.music.thumbnail,
-                        }
-                      : null,
+                    cover: mp3Cover(r, media.music?.thumbnail),
                   }
                 : null;
             await native.enqueue(
               { ...output, url: media.url, title: r.title, tags },
-              !!present(r),
+              false,
               {
                 creator: artist,
                 duration: r.duration,
                 catalogTrack: r.catalog ? r.url : undefined,
               },
             );
+            queued.add(r.url);
           } catch (e) {
-            fail(r.title + " · " + errorMessage(e));
+            if (cancel.current) break;
+            const reason = duplicateReason(e);
+            if (reason) setSkipped((a) => [...a, r.title + " · " + reason]);
+            else fail(r.title + " · " + errorMessage(e));
           }
         }
       }
+    } catch (error) {
+      if (!cancel.current) fail(error);
     } finally {
       if (job.current)
         await native.cancelMusicResolution(job.current).catch(() => {});
@@ -308,7 +369,14 @@ export function Importer() {
           <Clipboard />
           Coller
         </button>
-        <button onClick={() => set(empty)} disabled={!!busy}>
+        <button
+          onClick={() => {
+            set(empty);
+            setSkipped([]);
+            setErrors([]);
+          }}
+          disabled={!!busy}
+        >
           <Trash2 />
           Effacer
         </button>
@@ -346,6 +414,20 @@ export function Importer() {
         </p>
       </details>
       <p role="status">{busy || notes}</p>
+      {skipped.length > 0 && (
+        <details>
+          <summary>
+            {skipped.length === 1
+              ? "1 doublon ignoré"
+              : skipped.length + " doublons ignorés"}
+          </summary>
+          <ul className="results">
+            {skipped.map((entry, i) => (
+              <li key={i}>{entry}</li>
+            ))}
+          </ul>
+        </details>
+      )}
       {errors.map((e, i) => (
         <p className="warn" key={i}>
           {e}

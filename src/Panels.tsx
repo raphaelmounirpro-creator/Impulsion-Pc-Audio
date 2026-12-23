@@ -1,4 +1,7 @@
 import {
+  albumCover,
+  artistCredit,
+  preferredRelease,
   search,
   meta,
   cacheSize,
@@ -51,7 +54,7 @@ import {
   norm,
   missingSong,
 } from "./model";
-import { native } from "./services/native";
+import { errorMessage, native } from "./services/native";
 import type { LocalCover, LibraryTagPreview } from "./types";
 export function Dialog({
   title,
@@ -578,8 +581,26 @@ export function Actions({ song: s, close }: { song: Song; close: () => void }) {
     [preview, revision] = useState<LibraryTagPreview>(),
     [image, cover] = useState<LocalCover>(),
     [results, show] = useState<Recording[]>([]),
-    [busy, wait] = useState(false);
+    [busy, wait] = useState(false),
+    [coverError, setCoverError] = useState(""),
+    active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
   const raw = pc.raw.find((x) => x.id === s.id) || s;
+  const fileKey = (path: string) => path.replace(/^\\\\\?\\/, "").toLowerCase();
+  const catalogTrack =
+    s.path &&
+    pc.tasks.find(
+      (t) =>
+        t.status === "completed" &&
+        t.details?.catalogTrack &&
+        t.path &&
+        fileKey(t.path) === fileKey(s.path!),
+    )?.details?.catalogTrack;
   const action = (action: string, edit?: unknown) =>
     invoke("file_action", { action, id: s.id, path: s.path, edit });
   const candidates = pc.songs.filter(
@@ -744,15 +765,34 @@ export function Actions({ song: s, close }: { song: Song; close: () => void }) {
             >
               Changer la pochette
             </button>
+            {catalogTrack && (
+              <button
+                onClick={() =>
+                  run(async () => {
+                    if (u.wifi)
+                      throw Error("Le trajet Wi-Fi ne peut pas être vérifié.");
+                    const preview = await invoke<string>("catalog_cover", {
+                      track: catalogTrack,
+                      wifi: u.wifi,
+                    });
+                    if (!active.current || u.wifi) return;
+                    cover({ preview, path: "", fingerprint: "" });
+                    set("catalogArt");
+                  })
+                }
+              >
+                Pochette du catalogue
+              </button>
+            )}
             <button
               onClick={() =>
                 run(async () => {
-                  show(await search(s));
+                  show(await search(s, () => !active.current));
                   set("lookup");
                 })
               }
             >
-              MusicBrainz
+              MusicBrainz · Infos et pochettes
             </button>
             <button
               onClick={async () => {
@@ -858,11 +898,12 @@ export function Actions({ song: s, close }: { song: Song; close: () => void }) {
           <p>
             {s.title} · {s.artist} · {s.album}
           </p>
+          {coverError && <p role="status">{coverError}</p>}
           {results
             .filter((r) => r.score >= 60)
             .map((r, i) => {
-              const a = r["artist-credit"]?.[0]?.name,
-                l = r.releases?.[0];
+              const a = artistCredit(r),
+                l = preferredRelease(s, r);
               return (
                 <div key={i} className="result">
                   <span>
@@ -886,19 +927,22 @@ export function Actions({ song: s, close }: { song: Song; close: () => void }) {
                     <button
                       onClick={() =>
                         run(async () => {
-                          const url = await invoke<string>("lookup", {
-                            title: "",
-                            artist: "",
-                            album: "",
-                            release: l.id,
-                            wifi: u.wifi,
-                          });
-                          cover({ preview: url, path: "", fingerprint: "" });
-                          set("art");
+                          setCoverError("");
+                          try {
+                            const url = await albumCover(
+                              s,
+                              r,
+                              () => !active.current,
+                            );
+                            cover({ preview: url, path: "", fingerprint: "" });
+                            set("art");
+                          } catch (e) {
+                            setCoverError(errorMessage(e));
+                          }
                         })
                       }
                     >
-                      Image
+                      Pochette
                     </button>
                   )}
                 </div>
@@ -906,9 +950,21 @@ export function Actions({ song: s, close }: { song: Song; close: () => void }) {
             })}
           {!results.some((r) => r.score >= 60) && <p>Aucun résultat fiable.</p>}
         </>
-      ) : mode === "art" ? (
+      ) : mode === "art" || mode === "catalogArt" ? (
         <>
           <img alt="Pochette proposée" width="240" src={image?.preview} />
+          <p>
+            Cette pochette s’affichera dans Impulsion. Le fichier audio restera
+            intact.
+          </p>
+          <button
+            onClick={() => {
+              cover(undefined);
+              set(mode === "catalogArt" ? "menu" : "lookup");
+            }}
+          >
+            {mode === "catalogArt" ? "Retour" : "Retour aux résultats"}
+          </button>
           <button
             onClick={() => {
               u.art[s.id] = image!.preview;

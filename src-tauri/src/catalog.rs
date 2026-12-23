@@ -143,6 +143,8 @@ pub struct CatalogTrack {
     pub artist: Option<String>,
     pub duration: Option<f64>,
     pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_url: Option<String>,
 }
 
 pub async fn expand(input: String, cancel: &mut watch::Receiver<bool>) -> Result<String> {
@@ -211,7 +213,9 @@ pub async fn import(input: &str, cancel: &mut watch::Receiver<bool>) -> Result<C
                             let count = client
                                 .read(&page, &["open.spotify.com"], "text/html", 2 * 1024 * 1024)
                                 .ok()
-                                .and_then(|bytes| spotify_playlist_count(&link, &bytes));
+                                .and_then(|bytes| {
+                                    spotify_playlist_info(&link, &bytes, &mut catalog.tracks)
+                                });
                             client.check_cancel()?;
                             catalog.partial |= count.map_or(catalog.tracks.len() >= 100, |total| {
                                 total != catalog.tracks.len()
@@ -335,6 +339,10 @@ fn spotify_catalog(link: &Link, html: &str) -> Result<Catalog> {
             .ok_or_else(unavailable)?
             .as_slice()
     };
+    // An album cover belongs to every track. A playlist or artist picture does not.
+    let album_cover = (link.kind == Kind::Album)
+        .then(|| spotify_cover(&entity["visualIdentity"]["image"]))
+        .flatten();
     build_catalog(link, entity, tracks, |track| {
         let id = track["uri"].as_str()?.strip_prefix("spotify:track:")?;
         if !spotify_id(id) {
@@ -357,8 +365,26 @@ fn spotify_catalog(link: &Link, html: &str) -> Result<Catalog> {
             artist,
             duration: track["duration"].as_u64().map(|ms| ms as f64 / 1000.0),
             url: format!("https://open.spotify.com/track/{id}"),
+            cover_url: spotify_cover(&track["visualIdentity"]["image"])
+                .or_else(|| album_cover.clone()),
         })
     })
+}
+
+fn spotify_cover(images: &Value) -> Option<String> {
+    images
+        .as_array()?
+        .iter()
+        .filter_map(|image| {
+            let width = image["maxWidth"].as_u64()?;
+            let height = image["maxHeight"].as_u64()?;
+            let url = crate::domain::catalog_cover_url(image["url"].as_str()?).ok()?;
+            // These are maximum dimensions. Printed album covers aren't always square.
+            let shortest = width.min(height);
+            (shortest > 0).then_some((shortest, url))
+        })
+        .max_by_key(|(shortest, _)| *shortest)
+        .map(|(_, url)| url.into())
 }
 
 pub(crate) fn spotify_script<'a>(html: &'a str, id: &str) -> Option<&'a str> {
@@ -368,15 +394,32 @@ pub(crate) fn spotify_script<'a>(html: &'a str, id: &str) -> Option<&'a str> {
     Some(content.trim())
 }
 
-fn spotify_playlist_count(link: &Link, page: &[u8]) -> Option<usize> {
+fn spotify_playlist_info(link: &Link, page: &[u8], tracks: &mut [CatalogTrack]) -> Option<usize> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let encoded = spotify_script(std::str::from_utf8(page).ok()?, "initialState")?;
     let data: Value = serde_json::from_slice(&STANDARD.decode(encoded).ok()?).ok()?;
     let key = format!("spotify:playlist:{}", link.id);
-    data["entities"]["items"][key]["content"]["totalCount"]
-        .as_u64()?
-        .try_into()
-        .ok()
+    let content = &data["entities"]["items"][key]["content"];
+    // Only the first page is present. Match by ID, never by row position.
+    let mut covers = std::collections::HashMap::new();
+    for row in content["items"].as_array().into_iter().flatten() {
+        let track = &row["itemV3"]["data"];
+        let id = track["uri"]
+            .as_str()
+            .and_then(|s| s.strip_prefix("spotify:track:"));
+        let sources = &track["visualIdentityTrait"]["squareCoverImage"]["image"]["data"]["sources"];
+        if let (Some(id), Some(url)) = (id, spotify_cover(sources)) {
+            covers.insert(id, url);
+        }
+    }
+    for track in tracks {
+        if let Some(id) = track.url.strip_prefix("https://open.spotify.com/track/") {
+            if let Some(cover) = covers.get(id) {
+                track.cover_url = Some(cover.clone());
+            }
+        }
+    }
+    content["totalCount"].as_u64()?.try_into().ok()
 }
 
 fn deezer_catalog(link: &Link, data: &Value) -> Result<Catalog> {
@@ -392,7 +435,14 @@ fn deezer_catalog(link: &Link, data: &Value) -> Result<Catalog> {
             .ok_or_else(unavailable)?
             .as_slice()
     };
-    let mut catalog = build_catalog(link, data, tracks, deezer_track)?;
+    let album_cover = (link.kind == Kind::Album)
+        .then(|| deezer_cover(data))
+        .flatten();
+    let mut catalog = build_catalog(link, data, tracks, |track| {
+        let mut track = deezer_track(track)?;
+        track.cover_url = track.cover_url.or_else(|| album_cover.clone());
+        Some(track)
+    })?;
     catalog.partial |= data["tracks"]["next"].is_string()
         || data["nb_tracks"]
             .as_u64()
@@ -407,7 +457,15 @@ fn deezer_track(track: &Value) -> Option<CatalogTrack> {
         artist: text(&track["artist"]["name"]),
         duration: track["duration"].as_u64().map(|seconds| seconds as f64),
         url: format!("https://www.deezer.com/track/{id}"),
+        cover_url: deezer_cover(&track["album"]),
     })
+}
+
+fn deezer_cover(album: &Value) -> Option<String> {
+    ["cover_xl", "cover_big", "cover_medium", "cover_small"]
+        .into_iter()
+        .find_map(|field| crate::domain::catalog_cover_url(album[field].as_str()?).ok())
+        .map(Into::into)
 }
 
 fn build_catalog(
@@ -445,10 +503,16 @@ mod tests {
             "<script id=\"initialState\" type=\"text/plain\">{}</script>",
             STANDARD.encode(payload)
         );
-        assert_eq!(spotify_playlist_count(&link, html.as_bytes()), Some(168));
+        assert_eq!(
+            spotify_playlist_info(&link, html.as_bytes(), &mut []),
+            Some(168)
+        );
         let other =
             Link::parse("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5N").unwrap();
-        assert_eq!(spotify_playlist_count(&other, html.as_bytes()), None);
+        assert_eq!(
+            spotify_playlist_info(&other, html.as_bytes(), &mut []),
+            None
+        );
     }
 
     #[test]
@@ -476,12 +540,64 @@ mod tests {
         let catalog = spotify_catalog(&link, html).unwrap();
         assert_eq!(catalog.tracks[0].artist.as_deref(), Some("Artiste"));
         assert_eq!(catalog.tracks[0].duration, Some(120.0));
+        assert!(catalog.tracks[0].cover_url.is_none());
         assert!(serde_json::to_string(&catalog)
             .unwrap()
             .contains("spotify.com/track/"));
         assert!(!serde_json::to_string(&catalog)
             .unwrap()
             .contains("preview.mp3"));
+    }
+
+    #[test]
+    fn spotify_prefers_the_largest_album_cover_and_matches_playlist_ids() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let link = Link::parse("https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M").unwrap();
+        let url =
+            "https://image-cdn-ak.spotifycdn.com/image/ab67616d0000b27315ebbedaacef61af244262a8";
+        let images = serde_json::json!([
+            {"maxWidth": 640, "maxHeight": 568, "url": url},
+            {"maxWidth": 64, "maxHeight": 64, "url": "https://i.scdn.co/image/small"},
+            {"maxWidth": 1280, "maxHeight": 720, "url": "https://i.scdn.co/video/preview"},
+            {"maxWidth": 1024, "maxHeight": 1024, "url": "https://example.test/image/other"}
+        ]);
+        let first = "spotify:track:4PTG3Z6ehGkBFwjybzWkR8";
+        let second = "spotify:track:6U7GUjtamt2P0LcFod1dBT";
+        let entity = serde_json::json!({
+            "id": link.id, "uri": format!("spotify:playlist:{}", link.id),
+            "title": "Liste", "visualIdentity": {"image": images},
+            "trackList": [{"uri": first, "title": "A"}, {"uri": second, "title": "B"}]
+        });
+        let data = serde_json::json!({"props":{"pageProps":{"state":{"data":{"entity":entity}}}}});
+        let html = format!(r#"<script id="__NEXT_DATA__">{data}</script>"#);
+        let mut catalog = spotify_catalog(&link, &html).unwrap();
+        assert!(catalog.tracks.iter().all(|track| track.cover_url.is_none()));
+        let row = serde_json::json!({"itemV3":{"data":{"uri":second,
+            "visualIdentityTrait":{"squareCoverImage":{"image":{"data":{"sources":images}}}}
+        }}});
+        let state = serde_json::json!({"entities":{"items":{"spotify:playlist:37i9dQZF1DXcBWIGoYBM5M":{
+            "content":{"items":[row],"totalCount":2}
+        }}}});
+        let page = format!(
+            r#"<script id="initialState">{}</script>"#,
+            STANDARD.encode(state.to_string())
+        );
+        spotify_playlist_info(&link, page.as_bytes(), &mut catalog.tracks);
+        assert!(catalog.tracks[0].cover_url.is_none());
+        assert_eq!(catalog.tracks[1].cover_url.as_deref(), Some(url));
+    }
+
+    #[test]
+    fn deezer_prefers_the_album_cover_and_ignores_invalid_images() {
+        let link = Link::parse("https://www.deezer.com/album/12").unwrap();
+        let url = "https://cdn-images.dzcdn.net/images/cover/abc/500x500.jpg";
+        let data = serde_json::json!({
+            "id":12, "title":"Album", "cover_big":url,
+            "cover_xl":"https://example.test/images/cover/untrusted.jpg",
+            "tracks":{"data":[{"id":42,"title":"Titre","artist":{"name":"Artiste"}}]}
+        });
+        let catalog = deezer_catalog(&link, &data).unwrap();
+        assert_eq!(catalog.tracks[0].cover_url.as_deref(), Some(url));
     }
 
     #[test]

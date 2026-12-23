@@ -343,6 +343,7 @@ mod tests {
             artist: None,
             title: "Autre titre".into(),
             duration: Some(262.0),
+            cover_url: None,
         };
         let code = Code {
             value: "USC4R0513739".into(),
@@ -474,6 +475,7 @@ mod tests {
                 artist: None,
                 title: "Mas Que Nada".into(),
                 duration: Some(263.0),
+                cover_url: None,
             };
             let code = index
                 .code(&db, url, &mut cancel)

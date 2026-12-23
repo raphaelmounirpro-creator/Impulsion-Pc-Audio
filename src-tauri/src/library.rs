@@ -452,31 +452,37 @@ pub async fn artwork(db: tauri::State<'_, Db>, id: String) -> Result<Option<Stri
     let s = db.inner().clone();
     tokio::task::spawn_blocking(move || {
         let p = LocalMusicSource.resolve(&s.conn()?, &id)?;
-        if let Ok(media) = lofty::read_from_path(&p) {
-            for tag in media.tags() {
-                for pic in tag.pictures() {
-                    if pic.data().len() <= 8388608 {
-                        if let Ok(u) = crate::mp3_tags::data_url(pic.data()) {
-                            return Ok(Some(u));
-                        }
-                    }
-                }
-            }
-        }
-        for n in ["cover", "folder", "front"] {
-            for e in ["jpg", "jpeg", "png"] {
-                let f = p.with_file_name(format!("{n}.{e}"));
-                if f.metadata().is_ok_and(|m| m.len() <= 8388608) {
-                    if let Ok(u) = crate::mp3_tags::data_url(&fs::read(f)?) {
-                        return Ok(Some(u));
-                    }
-                }
-            }
-        }
-        Ok(None)
+        artwork_for_path(&p)
     })
     .await
     .map_err(AppError::internal)?
+}
+
+pub(crate) fn artwork_for_path(p: &Path) -> Result<Option<String>> {
+    if let Ok(media) = lofty::read_from_path(p) {
+        let front = media
+            .tags()
+            .iter()
+            .flat_map(|tag| tag.pictures())
+            .filter(|pic| {
+                pic.data().len() <= 8388608 && crate::mp3_tags::image_type(pic.data()).is_some()
+            })
+            .min_by_key(|pic| pic.pic_type() != lofty::picture::PictureType::CoverFront);
+        if let Some(pic) = front {
+            return crate::mp3_tags::data_url(pic.data()).map(Some);
+        }
+    }
+    for n in ["cover", "folder", "front"] {
+        for e in ["jpg", "jpeg", "png", "webp"] {
+            let f = p.with_file_name(format!("{n}.{e}"));
+            if f.metadata().is_ok_and(|m| m.len() <= 8388608) {
+                if let Ok(u) = crate::mp3_tags::data_url(&fs::read(f)?) {
+                    return Ok(Some(u));
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 #[tauri::command]
 pub fn lyrics(db: tauri::State<Db>, id: String) -> Result<String> {
@@ -491,6 +497,35 @@ pub fn lyrics(db: tauri::State<Db>, id: String) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "lecture seule des fichiers indiqués pour vérifier les pochettes de la bibliothèque"]
+    fn local_artwork() {
+        let paths = std::env::var_os("IMPULSION_ARTWORK_FILES").unwrap();
+        let mut count = 0;
+        for path in std::env::split_paths(&paths) {
+            let image = artwork_for_path(&path).unwrap().expect("Pochette absente");
+            assert!(image.starts_with("data:image/"));
+            count += 1;
+        }
+        assert!(count > 0);
+        eprintln!("{count} pochettes lues dans la bibliothèque.");
+    }
+
+    #[test]
+    fn artwork_skips_invalid_files_and_uses_a_neighbouring_cover() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("titre.mp3");
+        fs::write(&path, b"").unwrap();
+        fs::write(dir.path().join("cover.jpg"), b"invalid").unwrap();
+        assert_eq!(artwork_for_path(&path).unwrap(), None);
+        let bytes = b"RIFF\0\0\0\0WEBPVP8 ";
+        fs::write(dir.path().join("front.webp"), bytes).unwrap();
+        assert_eq!(
+            artwork_for_path(&path).unwrap(),
+            Some(crate::mp3_tags::data_url(bytes).unwrap())
+        );
+    }
+
     #[test]
     fn middle() {
         let dir = tempfile::tempdir().unwrap();
